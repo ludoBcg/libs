@@ -374,20 +374,44 @@ namespace GLtools
         public:
 
             LogStream(LogSeverity _severity, std::source_location _location)
-                : m_severity(_severity), m_location(_location) 
+                : m_severity(_severity),
+                  m_location(_location),
+                  m_prefix(_severity == INFO     ? "[info] " :
+                           _severity == WARNING  ? "[Warning] " :
+                           _severity == CRITICAL ? "[ERROR] " : "[UNKNOWN] "),
+                  m_emptyOutput(false)
             {
-                // only critical messages are written in file
-                if (_severity == CRITICAL) {
-                    m_file.open("error_log.txt");
-                }
+                if (_severity == CRITICAL)
+                    m_file.open("error_log.txt", std::ios::app);
             }
 
             LogStream() = delete;
 
             ~LogStream()
             {
-                if(m_file.is_open())
-                    m_file.close();
+                if (m_emptyOutput)
+                    return;
+
+                std::ostringstream output;
+
+                output << m_prefix;
+
+                if (m_severity != INFO)
+                    output << logLocation(m_location);
+
+                output << m_stream.str() << std::endl;
+
+                if (m_severity == CRITICAL )
+                {
+                    std::cerr << output.str();
+
+                    if(m_file.is_open())
+                        m_file << output.str();
+                }
+                else
+                {
+                    std::cout << output.str();
+                }
             }
 
             std::string logLocation(const std::source_location& _location)
@@ -399,35 +423,16 @@ namespace GLtools
                 return stream.str();
             }
 
-            std::string logMsg(const std::string_view& _message)
+
+            template<typename T>
+            LogStream& operator<<(const T& _msg)
             {
-                std::ostringstream stream;
-                stream << _message << std::endl;
-                return stream.str();
+                m_stream << _msg;
+                return *this;
             }
 
-            std::ostream& operator<< (std::string const& _msg)
-            {
-                switch (m_severity)
-                {
-                    case INFO:      // prints info message only in terminal
-                        return std::cout << "[info] " << logMsg(_msg);
-                        break;
-                    case WARNING:   // prints warning message and location in terminal
-                        return std::cout << "[Warning] " << logLocation(m_location) << logMsg(_msg);
-                        break;
-                    case CRITICAL:  // prints error message and location in terminal and writes in LogFile
-                        if (m_file.is_open())
-                            m_file << "[ERROR] " << logLocation(m_location) << logMsg(_msg);
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg(_msg);
-                        break;
-                    default:
-                        return std::cerr << "[UNKNOWN] " << logLocation(m_location) << logMsg(_msg);
-                        break;
-                }
-            }
 
-            std::ostream& lastGLerror()
+            LogStream& lastGLerror()
             {
                 #ifdef USE_OPENGL
                 auto error = glGetError();
@@ -436,76 +441,88 @@ namespace GLtools
                 {
                     case GL_NO_ERROR:
                         if(m_severity == INFO)
-                            return std::cout << "[info] " << logMsg("GL no error");
+                            m_stream << "GL no error";
                         else
-                            return std::cout << "";
+                            m_emptyOutput = true;
                         break;
                     case GL_INVALID_ENUM:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL invalid enum");
+                        m_stream << "GL invalid enum";
                         break;
                     case GL_INVALID_VALUE:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL invalid value");
+                        m_stream << "GL invalid value";
                         break;
                     case GL_INVALID_OPERATION:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL invalid operation");
+                        m_stream << "GL invalid operation";
                         break;
                     case GL_INVALID_FRAMEBUFFER_OPERATION:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL invalid framebuffer operation");
+                        m_stream << "GL invalid framebuffer operation";
                         break;
                     case GL_OUT_OF_MEMORY:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL out of memory");
+                        m_stream << "GL out of memory";
                         break;
                     case GL_STACK_UNDERFLOW:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL stack underflow");
+                        m_stream << "GL stack underflow";
                         break;
                     case GL_STACK_OVERFLOW:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL stack overflow");
+                        m_stream << "GL stack overflow";
                         break;
                     default:
-                        return std::cerr << "[ERROR] " << logLocation(m_location) << logMsg("GL unknown error");
+                        m_stream << "GL unknown error";
                         break;
                 }
                 #endif
 
                 #ifdef USE_CUDA
-                    return std::cerr << "[CUDA ERROR] " << logLocation(m_location) << logMsg( cudaGetErrorString(cudaGetLastError()) );
+                m_prefix = "[CUDA ERROR] ";
+                m_stream << cudaGetErrorString(cudaGetLastError());
                 #endif
+
+                return *this;
 
             }
 
             #ifdef USE_VULKAN
-            std::ostream& operator<< (VkResult _result)
+            LogStream& operator<<(VkResult _result)
             {
-                if (_result != VK_SUCCESS ) 
+                if (_result == VK_SUCCESS)
                 {
-                     return std::cerr << "[VULKAN ERROR] " << logLocation(m_location) << logMsg( string_VkResult(_result) );
+                    m_stream << "VkSuccess";
                 }
                 else
                 {
-                    return std::cout << "[info] " << logMsg("VkSuccess");
+                    m_prefix = "[VULKAN ERROR] ";
+                    m_stream << string_VkResult(_result);
                 }
+
+                return *this;
             }
             #endif
+            
 
             #ifdef USE_CUDA
-            std::ostream& operator<< (cudaError_t _cudaErr)
+            LogStream& operator<< (cudaError_t _cudaErr)
             {
-                if (_cudaErr != cudaSuccess) 
+                if (_cudaErr == cudaSuccess) 
                 {
-                     return std::cerr << "[CUDA ERROR] " << logLocation(m_location) << logMsg(cudaGetErrorString(_cudaErr));
+                    m_stream << "cudaSuccess";
                 }
                 else
                 {
-                    return std::cout << "[info] " << logMsg("cudaSuccess");
+                    m_prefix = "[CUDA ERROR] ";
+                    m_stream << cudaGetErrorString(_cudaErr);
                 }
             }
             #endif
+            
 
         protected:
 
             LogSeverity m_severity;             /*!< Message severity */
             std::source_location m_location;    /*!< Source code location of log */
             std::ofstream m_file;               /*!< LogFile writing stream */
+            std::ostringstream m_stream;        /*!< Concatenates the full log message */
+            std::string m_prefix;               /*!< Message prefix */
+            bool m_emptyOutput;                 /*!< True if the log message should be suppressed */
 
     }; // end class LogStream
 
@@ -516,7 +533,12 @@ namespace GLtools
         protected:
 
             // Hide constructors in protected field to prevent the class being instanciated from outside 
-            Logger() = default;
+            Logger()
+            {
+                // Clear the log file at application startup
+                std::ofstream file("error_log.txt", std::ios::out | std::ios::trunc);
+                file.close();
+            }
 
             virtual ~Logger() = default;
 
